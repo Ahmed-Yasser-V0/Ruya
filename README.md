@@ -152,5 +152,16 @@ tests/                       52 unit + API tests (pytest)
 - **Age group** for unknown people: GoogLeNet trained on Adience (8 groups). Published accuracy is ~50% for the exact group and ~85% within one neighbouring group, so it is said as "about 25 to 32" and only for faces at least 60 px wide. Adience images were collected for research: check the licence before any commercial use.
 - **Read text / Summarise fix on Windows**: the Tesseract language folder is now set with `TESSDATA_PREFIX` (the old `--tessdata-dir` flag kept its quotes on Windows and failed).
 
+## Version 2.3 (6 December 2026): reading memory
+
+Ru'ya now remembers what it read aloud, so you can ask about it later:
+"what was written on the medicine box?", "which bus was it?", «كان مكتوب إيه على الورقة امبارح؟».
+
+- **Saved:** every text read with "Read text" or "Summarize", with its time, in `data/reading.db`. Text only, no pictures. Kept 30 days (`RUYA_MEMORY_DAYS`), at most 3,000 reads; `RUYA_MEMORY=0` turns it off.
+- **Asking:** Ru'ya finds the most likely reads (shared words, Arabic spelling and article differences ignored, "today / النهارده" and "yesterday / امبارح" respected), then the **local** language model answers in one or two short sentences and says when it was read. It runs through **Ollama** on this computer with **Qwen3 4B** (`ollama pull qwen3:4b`, the same model Raqib uses; `RUYA_MODEL` to change). It is told to use only the saved reads and to read numbers and doses exactly as written. Without Ollama, Ru'ya reads out the closest saved text instead. Nothing leaves the device.
+- **Voice:** "what did I read", "what was written on…", "recall…", "forget what I read" · «قريت إيه»، «كان مكتوب إيه على…»، «افتكر…»، «امسح اللي قريته». A new "What did I read?" button tells you what was read today.
+- `POST /memory` with `action` = `ask` (and `q`), `summary` or `forget`.
+- Tests: 11 new (search in Arabic and English, day hints, answers with and without the model, duplicates, clean-up, forgetting, the route).
+
 ## Related project
 The CCTV and security work that started here (face lists, alarms, Egyptian plate reading, working time) became a separate project: [**Raqib (رقيب)**](https://github.com/Ahmed-Yasser-V0/Raqib).

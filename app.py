@@ -8,6 +8,7 @@
 #   POST /face/enroll    guided enrollment: several photos of one person at once
 #   POST /guide          Guide mode: one frame of the continuous stream
 #   POST /guide/reset    forget Guide mode's memory (when it is switched off)
+#   POST /memory         reading memory: action=ask (q), summary, or forget (core/reading_memory.py)
 #   GET  /health         which modes are available on this machine
 #
 # Every answer is JSON: [{"result": text, "mode": ..., "detections": [...], "lang": ...}]
@@ -22,6 +23,7 @@ import numpy as np
 from flask import Flask, jsonify, render_template, request
 
 from core import i18n
+from core import reading_memory as memory
 from core.models import object_model, path
 
 import detection_function as detection
@@ -139,7 +141,8 @@ def health():
     return jsonify({"ok": True, "modes": {"object": True, "find": True, "currency": True, "face": True,
                                           "describe": AVAILABLE.get("describe", False),
                                           "text": AVAILABLE.get("text", False),
-                                          "summarize": AVAILABLE.get("summarize", False)}})
+                                          "summarize": AVAILABLE.get("summarize", False),
+                                          "memory": memory.ENABLED}})
 
 
 @app.route("/detect", methods=["POST"])
@@ -181,7 +184,10 @@ def detect():
             if not AVAILABLE.get("text"):
                 return not_installed(mode, lang)
             text = ocr_image_to_text(image, lang)
-            return answer(i18n.msg("no_text", lang) if text == NOTHING else " ".join(text.split()), mode, lang)
+            if text == NOTHING:
+                return answer(i18n.msg("no_text", lang), mode, lang)
+            memory.save(text, "text", lang)
+            return answer(" ".join(text.split()), mode, lang)
         if mode == "summarize":
             if not AVAILABLE.get("summarize"):
                 return not_installed(mode, lang)
@@ -189,11 +195,34 @@ def detect():
             if text == "Nothing To Summarize":
                 return answer(i18n.msg("no_summary", lang), mode, lang)
             short = text.startswith("الكلام قصير")
+            memory.save(text, "summary", lang)
             return answer(text, mode, lang, translate=(lang == "ar" and not short))
         return answer(i18n.msg("choose_mode", lang), mode, lang)
     except Exception as e:
         print(f"⚠️  Error in mode '{mode}': {e}")
         return answer(i18n.msg("mode_error", lang), mode, lang)
+
+
+@app.route("/memory", methods=["POST"])
+def reading_memory():
+    """Ask about something read earlier, hear what was read today, or wipe the memory."""
+    lang = "ar" if i18n.is_ar(request.form.get("lang")) else "en"
+    action = request.form.get("action") or "ask"
+    try:
+        if action == "forget":
+            n = memory.forget_all()
+            return answer(f"تمام، نسيت كل اللي قريته ({n})." if lang == "ar" else f"Done. I forgot everything I read ({n}).",
+                          "memory", lang)
+        if action == "summary":
+            return answer(memory.summary(lang), "memory", lang)
+        question = (request.form.get("q") or "").strip()[:300]
+        if not question:
+            return answer("اسألني عن حاجة قريتها، مثلًا: كان مكتوب إيه على العلبة؟" if lang == "ar"
+                          else "Ask me about something I read, for example: what was written on the box?", "memory", lang)
+        return answer(memory.answer(question, lang), "memory", lang)
+    except Exception as e:
+        print(f"⚠️  Reading memory: {e}")
+        return answer(i18n.msg("mode_error", lang), "memory", lang)
 
 
 @app.route("/face/enroll", methods=["POST"])
