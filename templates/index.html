@@ -295,6 +295,10 @@
           <span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h7"/></svg></span>
           <b>Summarize</b><small>say “summarize”</small>
         </button>
+        <button type="button" class="mode" data-mode="memory">
+          <span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v4l3 2"/><path d="M3.05 11a9 9 0 1 1 .5 4"/><path d="M3 4v7h7"/></svg></span>
+          <b>What did I read?</b><small>say “what was written on…”</small>
+        </button>
       </div>
       <div class="field" id="object_to_be_found_container">
         <input type="text" id="object_to_be_found" placeholder="What should I find? e.g. keys" aria-label="Object to find">
@@ -340,10 +344,10 @@ const $ = (id) => document.getElementById(id);
 const MODE_LABELS = {
   en: { object: "Detect objects", find: "Find object", currency: "Currency", describe: "Describe",
         text: "Read text", summarize: "Summarize", face: "Who is this?", add_face: "Remember face",
-        forget_face: "Forget face", list_faces: "Known people", guide: "Guide mode" },
+        forget_face: "Forget face", list_faces: "Known people", guide: "Guide mode", memory: "Reading memory" },
   ar: { object: "كشف الأشياء", find: "ابحث", currency: "العملة", describe: "وصف", text: "قراءة نص",
         summarize: "تلخيص", face: "مين ده؟", add_face: "احفظ وش", forget_face: "انسى", list_faces: "الناس اللي أعرفها",
-        guide: "وضع الإرشاد" }
+        guide: "وضع الإرشاد", memory: "ذاكرة القراية" }
 };
 const SESSION = Math.random().toString(36).slice(2);
 let recognition, lastResult = "", busy = false, enrolling = false;
@@ -550,13 +554,17 @@ function setHandsFree(on) {
 function updateFeedback(message) { $("voice-feedback").innerText = message; }
 
 const HELP = {
-  en: "You can say: guide, to start or stop guide mode. Detect. Find, then an object. Currency. Describe. Text. Summarize. Who. Remember, then a name. Forget, then a name. Who do you know. In steps, or in metres. My step is, then centimetres. Repeat. Or stop.",
-  ar: "تقدر تقول: إرشاد، عشان أراقب وأنبهك. كشف. ابحث عن حاجة. عملة. وصف. اقرا. تلخيص. مين. احفظ واسم الشخص. انسى واسم الشخص. تعرف مين. بالخطوات أو بالمتر. خطوتي والرقم بالسنتيمتر. كرر. أو اسكت."
+  en: "You can say: guide, to start or stop guide mode. Detect. Find, then an object. Currency. Describe. Text. Summarize. Who. Remember, then a name. Forget, then a name. Who do you know. What did I read, or ask: what was written on the box. Forget what I read. In steps, or in metres. My step is, then centimetres. Repeat. Or stop.",
+  ar: "تقدر تقول: إرشاد، عشان أراقب وأنبهك. كشف. ابحث عن حاجة. عملة. وصف. اقرا. تلخيص. مين. احفظ واسم الشخص. انسى واسم الشخص. تعرف مين. قريت إيه، أو اسأل: كان مكتوب إيه على العلبة. امسح اللي قريته. بالخطوات أو بالمتر. خطوتي والرقم بالسنتيمتر. كرر. أو اسكت."
 };
 
 // Ordered: longer / more specific phrases first.
 const COMMANDS = {
   en: [
+    ["forget what i read", () => askMemory("forget")], ["clear my reading", () => askMemory("forget")],
+    ["what did i read", () => askMemory("summary")],
+    ["what was written", (t) => askMemory("ask", t)], ["what did it say", (t) => askMemory("ask", t)],
+    ["what did the", (t) => askMemory("ask", t)], ["recall", (t) => askMemory("ask", t)],
     ["in steps", () => setUnit("steps", true)], ["use steps", () => setUnit("steps", true)],
     ["in meters", () => setUnit("meters", true)], ["in metres", () => setUnit("meters", true)],
     ["use meters", () => setUnit("meters", true)], ["use metres", () => setUnit("meters", true)],
@@ -578,6 +586,10 @@ const COMMANDS = {
     ["text", () => run("text")], ["read", () => run("text")]
   ],
   ar: [
+    ["امسح اللي قريته", () => askMemory("forget")], ["انسى اللي قريته", () => askMemory("forget")],
+    ["قريت ايه", () => askMemory("summary")], ["قريت إيه", () => askMemory("summary")],
+    ["كان مكتوب", (t) => askMemory("ask", t)], ["مكتوب ايه", (t) => askMemory("ask", t)],
+    ["مكتوب إيه", (t) => askMemory("ask", t)], ["افتكر", (t) => askMemory("ask", t)], ["فكرني", (t) => askMemory("ask", t)],
     ["بالخطوات", () => setUnit("steps", true)], ["بالخطوه", () => setUnit("steps", true)],
     ["بالمتر", () => setUnit("meters", true)],
     ["خطوتي", (t) => setStep((t.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).match(/\d+/) || [])[0], true)],
@@ -650,6 +662,26 @@ async function run(mode, extra = {}) {
   } catch (err) {
     console.error(err);
     showResult(lang() === "ar" ? "حصلت مشكلة. جرب تاني." : "Something went wrong. Please try again.", mode);
+  } finally {
+    setBusy(false);
+  }
+}
+
+// ---------------- Reading memory ("what was written on the box?") ----------------
+async function askMemory(action, question = "") {
+  selectMode("memory");
+  const form = new FormData();
+  form.append("action", action);
+  form.append("q", question);
+  form.append("lang", lang());
+  setBusy(true);
+  try {
+    const res = await fetch("/memory", { method: "POST", body: form });
+    if (!res.ok) throw new Error(res.status);
+    showResult((await res.json())[0].result, "memory");
+  } catch (err) {
+    console.error(err);
+    showResult(lang() === "ar" ? "حصلت مشكلة. جرب تاني." : "Something went wrong. Please try again.", "memory");
   } finally {
     setBusy(false);
   }
@@ -894,6 +926,7 @@ const UI = {
   "[data-mode=describe] b": ["Describe", "وصف المكان"], "[data-mode=describe] small": ["say “describe”", "قول “وصف”"],
   "[data-mode=text] b": ["Read text", "قراءة نص"], "[data-mode=text] small": ["say “text”", "قول “اقرا”"],
   "[data-mode=summarize] b": ["Summarize", "تلخيص"], "[data-mode=summarize] small": ["say “summarize”", "قول “لخص”"],
+  "[data-mode=memory] b": ["What did I read?", "قريت إيه؟"], "[data-mode=memory] small": ["say “what was written on…”", "قول “كان مكتوب إيه على…”"],
   "[data-mode=face] b": ["Who is this?", "مين ده؟"], "[data-mode=face] small": ["say “who”", "قول “مين”"],
   "[data-mode=list_faces] b": ["Known people", "اللي أعرفهم"], "[data-mode=list_faces] small": ["say “who do you know”", "قول “تعرف مين”"],
   "#remember-btn": ["Remember face", "احفظ الوش"], "#forget-btn": ["Forget", "انسى"], "#find-go": ["Find", "دوّر"],
@@ -918,7 +951,8 @@ function applyLanguage() {
 }
 
 // ---------------- Buttons & inputs ----------------
-document.querySelectorAll(".mode").forEach(btn => btn.addEventListener("click", () => run(btn.dataset.mode)));
+document.querySelectorAll(".mode").forEach(btn => btn.addEventListener("click", () =>
+  btn.dataset.mode === "memory" ? askMemory("summary") : run(btn.dataset.mode)));
 $("find-go").addEventListener("click", () => run("find"));
 $("object_to_be_found").addEventListener("keydown", e => { if (e.key === "Enter") run("find"); });
 $("remember-btn").addEventListener("click", () => guidedEnroll($("face_name_input").value));
